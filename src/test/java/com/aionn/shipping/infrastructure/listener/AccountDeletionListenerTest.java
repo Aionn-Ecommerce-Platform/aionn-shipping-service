@@ -37,7 +37,11 @@ class AccountDeletionListenerTest {
         verify(jdbcTemplate).update(sql.capture(), args.capture());
         assertThat(sql.getValue()).contains("UPDATE shipments SET user_id = 'deleted:'")
                 .contains("to_full_name = NULL").contains("to_phone = NULL")
-                .contains("to_address_line = NULL").contains("WHERE user_id = ?");
+                .contains("to_address_line = NULL")
+                .contains("from_full_name = CASE WHEN shipment_type = 'RETURN' THEN NULL")
+                .contains("from_phone = CASE WHEN shipment_type = 'RETURN' THEN NULL")
+                .contains("from_address_line = CASE WHEN shipment_type = 'RETURN' THEN NULL")
+                .contains("version = version + 1").contains("WHERE user_id = ?");
         assertThat(args.getValue()).containsExactly("user-1", "user-1");
     }
 }
