@@ -37,6 +37,6 @@ public class AccountDeletionListener {
                         + "from_district_id = CASE WHEN shipment_type = 'RETURN' THEN NULL ELSE from_district_id END, "
                         + "from_province_code = CASE WHEN shipment_type = 'RETURN' THEN NULL ELSE from_province_code END, "
                         + "version = version + 1, updated_at = NOW() WHERE user_id = ?", userId, userId);
-        log.info("Account {} deleted: scrubbed recipient data on {} shipments", userId, shipments);
+        log.info("Account deleted: scrubbed recipient data on {} shipments", shipments);
     }
 }
