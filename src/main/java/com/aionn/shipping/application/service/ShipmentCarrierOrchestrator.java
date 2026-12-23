@@ -13,6 +13,7 @@ import com.aionn.contracts.port.catalog.MerchantQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
@@ -25,9 +26,16 @@ public class ShipmentCarrierOrchestrator {
     private final MerchantQueryPort merchantQueryPort;
     private final WarehousePickupQueryPort warehousePickupQueryPort;
 
-    @Transactional
+    /**
+     * Three-phase carrier registration: (1) read a snapshot in a short transaction,
+     * (2) call the carrier with no database transaction open, (3) persist the outcome
+     * in a new short transaction that re-locks the row and re-checks idempotency.
+     * The carrier call is idempotent per shipment because the shipment id is sent as
+     * GHN {@code client_order_code}.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Shipment registerWithCarrier(String shipmentId, String merchantId) {
-        Shipment shipment = shipmentService.loadShipmentForUpdate(shipmentId);
+        Shipment shipment = shipmentService.prepareRegistration(shipmentId);
 
         if (merchantId != null) {
             shipment.ensureOwnedByMerchant(merchantId);
@@ -75,7 +83,18 @@ public class ShipmentCarrierOrchestrator {
         } catch (RuntimeException ex) {
             throw new ShippingException(ShippingErrorCode.SHIPMENT_CARRIER_ERROR, ex.getMessage());
         }
-        return shipmentService.applyRegistration(shipmentId, reg);
+        Shipment persisted = shipmentService.applyRegistration(shipmentId, reg, shipment.getCodAmount());
+        if (persisted.getStatus() == ShipmentStatus.CANCELLED && persisted.getTrackingCode() == null) {
+            // The shipment was cancelled while the carrier call was in flight: release the carrier
+            // order (outside any transaction) so it does not stay live without a local record.
+            try {
+                carrierClient.cancel(reg.trackingCode(), "cancelled-during-registration");
+            } catch (RuntimeException ex) {
+                log.warn("Failed to cancel carrier order {} of shipment {} cancelled during registration",
+                        reg.trackingCode(), shipmentId, ex);
+            }
+        }
+        return persisted;
     }
 
     private ShipmentAddress pickupOrigin(String warehouseId, String merchantId) {
