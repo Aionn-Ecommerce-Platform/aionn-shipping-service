@@ -83,7 +83,18 @@ public class ShipmentCarrierOrchestrator {
         } catch (RuntimeException ex) {
             throw new ShippingException(ShippingErrorCode.SHIPMENT_CARRIER_ERROR, ex.getMessage());
         }
-        return shipmentService.applyRegistration(shipmentId, reg, shipment.getCodAmount());
+        Shipment persisted = shipmentService.applyRegistration(shipmentId, reg, shipment.getCodAmount());
+        if (persisted.getStatus() == ShipmentStatus.CANCELLED && persisted.getTrackingCode() == null) {
+            // The shipment was cancelled while the carrier call was in flight: release the carrier
+            // order (outside any transaction) so it does not stay live without a local record.
+            try {
+                carrierClient.cancel(reg.trackingCode(), "cancelled-during-registration");
+            } catch (RuntimeException ex) {
+                log.warn("Failed to cancel carrier order {} of shipment {} cancelled during registration",
+                        reg.trackingCode(), shipmentId, ex);
+            }
+        }
+        return persisted;
     }
 
     private ShipmentAddress pickupOrigin(String warehouseId, String merchantId) {

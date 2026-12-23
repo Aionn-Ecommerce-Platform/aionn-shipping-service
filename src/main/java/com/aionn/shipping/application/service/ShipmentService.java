@@ -157,6 +157,11 @@ public class ShipmentService {
         if (shipment.getTrackingCode() != null) {
             return shipment;
         }
+        if (shipment.getStatus() == ShipmentStatus.CANCELLED) {
+            // Cancellation won the race while the carrier call was in flight. Keep the shipment
+            // cancelled and let the orchestrator release the carrier order after this transaction.
+            return shipment;
+        }
         shipment.normalizeCodAmount(codAmount);
         shipment.registerWithCarrier(reg.trackingCode(), reg.carrierOrderId(), reg.expectedDate(), clock);
         Shipment saved = shipmentPersistencePort.save(shipment);
