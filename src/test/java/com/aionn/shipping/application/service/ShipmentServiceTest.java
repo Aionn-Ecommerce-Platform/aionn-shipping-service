@@ -258,13 +258,29 @@ class ShipmentServiceTest {
         void applyRegistrationUpdatesTrackingAndSaves() {
                 Shipment shipment = Shipment.request("S_1", "ORDER_1", "M_1", "U_1",
                                 ADDRESS, DIMENSIONS, BigDecimal.ZERO, BigDecimal.valueOf(30000), "VND", FIXED);
-                when(shipmentRepository.findById("S_1")).thenReturn(Optional.of(shipment));
+                when(shipmentRepository.findByIdForUpdate("S_1")).thenReturn(Optional.of(shipment));
                 when(shipmentRepository.save(any(Shipment.class))).thenAnswer(inv -> inv.getArgument(0));
 
-                service.applyRegistration("S_1", new CarrierClient.Registration("TRACK_1", "CARRIER_O1", null));
+                service.applyRegistration("S_1", new CarrierClient.Registration("TRACK_1", "CARRIER_O1", null),
+                                BigDecimal.ZERO);
 
                 verify(shipmentRepository).save(shipment);
                 assertThat(shipment.getTrackingCode()).isEqualTo("TRACK_1");
+                // Phase 3 must not call other services while the row lock is held.
+                verify(orderQueryPort, never()).findOrderSummary(anyString());
+        }
+
+        @Test
+        void prepareRegistrationNormalizesCodWithoutLockingTheRow() {
+                Shipment shipment = Shipment.request("S_1", "ORDER_1", "M_1", "U_1",
+                                ADDRESS, DIMENSIONS, BigDecimal.valueOf(500000), BigDecimal.valueOf(30000), "VND", FIXED);
+                when(shipmentRepository.findById("S_1")).thenReturn(Optional.of(shipment));
+
+                Shipment result = service.prepareRegistration("S_1");
+
+                assertThat(result).isSameAs(shipment);
+                verify(shipmentRepository, never()).findByIdForUpdate(anyString());
+                verify(shipmentRepository, never()).save(any());
         }
 
         @Test
@@ -382,10 +398,10 @@ class ShipmentServiceTest {
                 Shipment shipment = Shipment.request("S_1", "ORDER_1", "M_1", "U_1",
                                 ADDRESS, DIMENSIONS, BigDecimal.ZERO, BigDecimal.valueOf(30000), "VND", FIXED);
                 shipment.registerWithCarrier("TRACK_EXISTING", "CARRIER_1", null, FIXED);
-                when(shipmentRepository.findById("S_1")).thenReturn(Optional.of(shipment));
+                when(shipmentRepository.findByIdForUpdate("S_1")).thenReturn(Optional.of(shipment));
 
                 Shipment result = service.applyRegistration("S_1",
-                                new CarrierClient.Registration("TRACK_NEW", "CARRIER_2", null));
+                                new CarrierClient.Registration("TRACK_NEW", "CARRIER_2", null), BigDecimal.ZERO);
 
                 assertThat(result.getTrackingCode()).isEqualTo("TRACK_EXISTING");
                 verify(shipmentRepository, never()).save(any());

@@ -145,12 +145,19 @@ public class ShipmentService {
     private record WarehouseConsignment(String warehouseId, ParcelConsolidator.Consignment consignment) {
     }
 
-    public Shipment applyRegistration(String shipmentId, CarrierClient.Registration reg) {
-        Shipment shipment = required(shipmentId);
+    /**
+     * Phase 3 of carrier registration: re-lock the row in a short transaction and
+     * persist the carrier result. If a concurrent request already registered the
+     * shipment, the existing state wins. The COD amount comes from the phase-1
+     * snapshot, so no remote call happens while the row lock is held.
+     */
+    public Shipment applyRegistration(String shipmentId, CarrierClient.Registration reg, BigDecimal codAmount) {
+        Shipment shipment = shipmentPersistencePort.findByIdForUpdate(shipmentId)
+                .orElseThrow(() -> new ShippingException(ShippingErrorCode.SHIPMENT_NOT_FOUND));
         if (shipment.getTrackingCode() != null) {
             return shipment;
         }
-        normalizeCodForPrepaid(shipment);
+        shipment.normalizeCodAmount(codAmount);
         shipment.registerWithCarrier(reg.trackingCode(), reg.carrierOrderId(), reg.expectedDate(), clock);
         Shipment saved = shipmentPersistencePort.save(shipment);
         shipmentEventPersistencePort.record(saved.getShipmentId(), ShipmentStatus.REGISTERED.name(),
@@ -338,10 +345,13 @@ public class ShipmentService {
         return required(shipmentId);
     }
 
-    @Transactional(readOnly = true)
-    public Shipment loadShipmentForUpdate(String shipmentId) {
-        Shipment shipment = shipmentPersistencePort.findByIdForUpdate(shipmentId)
-                .orElseThrow(() -> new ShippingException(ShippingErrorCode.SHIPMENT_NOT_FOUND));
+    /**
+     * Phase 1 of carrier registration: read a snapshot without holding a row lock or an
+     * open transaction while the order service is queried for the COD rule.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Shipment prepareRegistration(String shipmentId) {
+        Shipment shipment = required(shipmentId);
         // Shipments created before the COD rule fix may still carry the full total.
         normalizeCodForPrepaid(shipment);
         return shipment;
